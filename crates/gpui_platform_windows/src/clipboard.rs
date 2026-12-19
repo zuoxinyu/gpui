@@ -392,15 +392,75 @@ fn read_clipboard_metadata(text: &str) -> Option<String> {
 
 fn read_image(id: u32, format: ImageFormat) -> Option<ClipboardEntry> {
     let locked = get_clipboard_data(id)?;
-    if locked.as_bytes().is_empty() {
+    image_entry(id, format, locked.as_bytes())
+}
+
+fn image_entry(id: u32, format: ImageFormat, data: &[u8]) -> Option<ClipboardEntry> {
+    if data.is_empty() {
         return None;
     }
     let bytes = if id == CF_DIB.0 as u32 {
-        convert_dib_to_bmp(locked.as_bytes())?
+        convert_dib_to_bmp(data)?
     } else {
-        locked.as_bytes().to_vec()
+        data.to_vec()
     };
     Some(ClipboardEntry::Image(Image::from_bytes(format, bytes)))
+}
+
+/// Inspect advertised formats without rendering delayed drag data on pointer moves.
+pub(crate) fn content_format(
+    obj: &windows::Win32::System::Com::IDataObject,
+) -> Option<windows::Win32::System::Com::FORMATETC> {
+    use windows::Win32::{Foundation::S_OK, System::Com::*};
+    [
+        *CLIPBOARD_PNG_FORMAT,
+        *CLIPBOARD_JPEG_FORMAT,
+        CF_DIB.0 as u32,
+        CF_UNICODETEXT.0 as u32,
+    ]
+    .into_iter()
+    .map(|format| FORMATETC {
+        cfFormat: format as u16,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as _,
+    })
+    // SAFETY: fmt describes a single HGLOBAL representation with no target device.
+    .find(|fmt| unsafe { obj.QueryGetData(fmt) == S_OK })
+}
+
+pub(crate) fn dropped_content(
+    obj: &windows::Win32::System::Com::IDataObject,
+) -> Option<ClipboardItem> {
+    let fmt = content_format(obj)?;
+    // SAFETY: the data object advertised this format and the medium is released below.
+    let mut medium = unsafe { obj.GetData(&fmt).ok()? };
+    let item = (|| {
+        if medium.tymed != fmt.tymed {
+            return None;
+        }
+        // SAFETY: the medium is an HGLOBAL and stays alive through the lock.
+        let data = LockedGlobal::lock(unsafe { medium.u.hGlobal })?;
+        if data.size > 32 << 20 {
+            return None;
+        }
+        if fmt.cfFormat == CF_UNICODETEXT.0 {
+            let words: Vec<u16> = data
+                .as_bytes()
+                .chunks_exact(2)
+                .map(|b| u16::from_le_bytes([b[0], b[1]]))
+                .take_while(|w| *w != 0)
+                .collect();
+            Some(ClipboardItem::new_string(String::from_utf16(&words).ok()?))
+        } else {
+            let id = u32::from(fmt.cfFormat);
+            Some(image_entry(id, image_format(id)?, data.as_bytes())?.into())
+        }
+    })();
+    // SAFETY: GetData succeeded, and the lock has been dropped.
+    unsafe { windows::Win32::System::Ole::ReleaseStgMedium(&mut medium) };
+    item
 }
 
 fn read_files() -> Option<ClipboardEntry> {

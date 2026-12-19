@@ -890,6 +890,13 @@ pub enum FileDropEvent {
         /// The position of the mouse relative to the window.
         position: Point<Pixels>,
     },
+    /// Native content resolved at drop time without reading the clipboard.
+    SubmitContent {
+        /// Drop location relative to the window.
+        position: Point<Pixels>,
+        /// Text or image data supplied by the drag source.
+        item: std::sync::Arc<crate::ClipboardItem>,
+    },
     /// The files have been dropped onto the window.
     Submit {
         /// The position of the mouse relative to the window.

@@ -6499,6 +6499,7 @@ impl Window {
             PlatformInput::FileDrop(
                 FileDropEvent::Entered { .. }
                 | FileDropEvent::Pending { .. }
+                | FileDropEvent::SubmitContent { .. }
                 | FileDropEvent::Submit { .. },
             ) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
@@ -6581,6 +6582,17 @@ impl Window {
                         position,
                         pressed_button: Some(MouseButton::Left),
                         modifiers: Modifiers::default(),
+                    })
+                }
+                FileDropEvent::SubmitContent { position, item } => {
+                    cx.enter_platform_content_drag(position, item);
+                    cx.activate(true);
+                    self.mouse_position = position;
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
                     })
                 }
                 FileDropEvent::Submit { position } => {
@@ -10968,6 +10980,43 @@ mod tests {
             cx.test_window(failed.window).external_drag_files(),
             [(failed_path, true)]
         );
+    }
+
+    #[gpui::test]
+    fn test_external_content_drop(cx: &mut TestAppContext) {
+        struct Target(Rc<RefCell<Option<crate::ClipboardItem>>>);
+
+        impl Render for Target {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let received = self.0.clone();
+                div()
+                    .size_full()
+                    .on_drop(move |item: &crate::ClipboardItem, _, _| {
+                        received.replace(Some(item.clone()));
+                    })
+            }
+        }
+
+        let received = Rc::new(RefCell::new(None));
+        let target = Target(received.clone());
+        let window = cx.add_window(move |_, _| target);
+        let item = crate::ClipboardItem::new_string("dropped text".into());
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let position = point(px(30.), px(30.));
+            window.dispatch_event(FileDropEvent::Pending { position }.to_platform_input(), cx);
+            window.dispatch_event(
+                FileDropEvent::SubmitContent {
+                    position,
+                    item: std::sync::Arc::new(item.clone()),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            assert!(!cx.has_active_drag());
+        })
+        .unwrap();
+        assert_eq!(*received.borrow(), Some(item));
     }
 
     #[gpui::test]

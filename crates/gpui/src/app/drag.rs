@@ -199,6 +199,20 @@ impl App {
         }
     }
 
+    pub(crate) fn enter_platform_content_drag(
+        &mut self,
+        position: Point<Pixels>,
+        item: Arc<crate::ClipboardItem>,
+    ) {
+        self.drag.active = Some(AnyDrag {
+            value: item,
+            view: self.new(|_| ExternalPaths(Default::default())).into(),
+            cursor_offset: position,
+            cursor_style: None,
+            external_payload_source: None,
+        });
+    }
+
     fn restore_platform_drag(&mut self, window_id: WindowId) -> Option<AnyDrag> {
         let platform_drag = self
             .drag
